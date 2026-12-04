@@ -23,17 +23,24 @@ dotenv.config();
 const recipeCache = new Map<string, any>();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 // Cloud Run terminates TLS in front of the app. Without this every request
 // appears to come from the proxy, which collapses all callers into one
 // rate-limit bucket. One hop is trusted, not the whole X-Forwarded-For chain,
 // so the client address cannot be spoofed by a header.
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
 
 // Set maximum payload sizes to accommodate image base64 data
-app.use(express.json({ limit: "20mb" }));
-app.use(express.urlencoded({ limit: "20mb", extended: true }));
+// Only the image scanner needs a large body; everything else stays small.
+app.use("/api/scan", express.json({ limit: "20mb" }));
+app.use(express.json({ limit: "200kb" }));
 
 // Per-IP limits for the endpoints that spend Gemini quota. The app is usable
 // without signing in, so a user allow-list is not an option here — the ceiling
@@ -288,113 +295,54 @@ app.post("/api/auth/sync", requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post("/api/sync-pantry", requireAuth, async (req: AuthRequest, res) => {
+// Resolve the SQL user from the verified Firebase token. The client never
+// chooses which user's rows are touched, so one account cannot write to another.
+const dbUserIdCache = new Map<string, number>();
+const requireDbUser = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
+  if (!dbEnabled) {
+    res.json({ disabled: true, success: true });
+    return;
+  }
   try {
-    if (!dbEnabled) {
-      res.json({ disabled: true, success: true });
-      return;
+    const uid = req.user!.uid;
+    let id = dbUserIdCache.get(uid);
+    if (id === undefined) {
+      id = (await getOrCreateUser(uid, req.user!.email || "")).id;
+      dbUserIdCache.set(uid, id);
     }
-    const { userId, pantry } = req.body;
-    if (!userId || !Array.isArray(pantry)) {
-      res.status(400).json({ error: "Missing required parameters." });
-      return;
-    }
-    await syncPantry(userId, pantry);
-    res.json({ success: true });
+    (req as any).dbUserId = id;
+    next();
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
-});
+};
 
-app.post("/api/save-recipe", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (!dbEnabled) {
-      res.json({ disabled: true, success: true });
-      return;
+const handleDbRoute = (fn: (userId: number, body: any) => Promise<void>, validate: (body: any) => boolean) =>
+  async (req: AuthRequest, res: express.Response) => {
+    try {
+      if (!validate(req.body || {})) {
+        res.status(400).json({ error: "Missing required parameters." });
+        return;
+      }
+      await fn((req as any).dbUserId, req.body);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
     }
-    const { userId, recipe } = req.body;
-    if (!userId || !recipe) {
-      res.status(400).json({ error: "Missing required parameters." });
-      return;
-    }
-    await saveRecipe(userId, recipe);
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
+  };
 
-app.post("/api/delete-recipe", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (!dbEnabled) {
-      res.json({ disabled: true, success: true });
-      return;
-    }
-    const { userId, apiRecipeId } = req.body;
-    if (!userId || !apiRecipeId) {
-      res.status(400).json({ error: "Missing required parameters." });
-      return;
-    }
-    await deleteRecipe(userId, apiRecipeId);
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post("/api/sync-cart", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (!dbEnabled) {
-      res.json({ disabled: true, success: true });
-      return;
-    }
-    const { userId, cart } = req.body;
-    if (!userId || !Array.isArray(cart)) {
-      res.status(400).json({ error: "Missing required parameters." });
-      return;
-    }
-    await syncCart(userId, cart);
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post("/api/add-cooking-history", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (!dbEnabled) {
-      res.json({ disabled: true, success: true });
-      return;
-    }
-    const { userId, historyItem } = req.body;
-    if (!userId || !historyItem) {
-      res.status(400).json({ error: "Missing required parameters." });
-      return;
-    }
-    await addHistory(userId, historyItem);
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post("/api/clear-cooking-history", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (!dbEnabled) {
-      res.json({ disabled: true, success: true });
-      return;
-    }
-    const { userId } = req.body;
-    if (!userId) {
-      res.status(400).json({ error: "Missing required parameters." });
-      return;
-    }
-    await clearHistory(userId);
-    res.json({ success: true });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
-  }
-});
+app.post("/api/sync-pantry", requireAuth, requireDbUser,
+  handleDbRoute((id, b) => syncPantry(id, b.pantry), b => Array.isArray(b.pantry)));
+app.post("/api/save-recipe", requireAuth, requireDbUser,
+  handleDbRoute((id, b) => saveRecipe(id, b.recipe), b => !!b.recipe && typeof b.recipe === "object"));
+app.post("/api/delete-recipe", requireAuth, requireDbUser,
+  handleDbRoute((id, b) => deleteRecipe(id, String(b.apiRecipeId)), b => !!b.apiRecipeId));
+app.post("/api/sync-cart", requireAuth, requireDbUser,
+  handleDbRoute((id, b) => syncCart(id, b.cart), b => Array.isArray(b.cart)));
+app.post("/api/add-cooking-history", requireAuth, requireDbUser,
+  handleDbRoute((id, b) => addHistory(id, b.historyItem), b => !!b.historyItem && typeof b.historyItem === "object"));
+app.post("/api/clear-cooking-history", requireAuth, requireDbUser,
+  handleDbRoute((id) => clearHistory(id), () => true));
 
 // Google Tasks Endpoints proxying requests securely
 app.get("/api/tasks/lists", requireAuth, async (req: AuthRequest, res) => {
@@ -433,7 +381,7 @@ app.post("/api/tasks/add", requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const response = await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${listId}/tasks`, {
+    const response = await fetch(`https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(String(listId))}/tasks`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${googleToken}`,
@@ -620,6 +568,7 @@ app.post("/api/recipes", recipeLimiter, async (req, res) => {
     }
 
     let results: any[] = [];
+    let cacheable = true;
 
     if (engine === "instant" && !consultWeb) {
       // 3. SUPER-SPEED INSTANT ENGINE: Map over 30 staple recipes using dynamic heuristics
@@ -918,15 +867,18 @@ Suggest exactly 4 unique, delicious, and highly relevant recipes that MUST utili
 
       if (!geminiSuccess) {
         results = generateFallbackRecipes(ings, filters);
+        cacheable = false; // never let an outage poison the cache
       }
     }
 
     // 5. Store cooked results in local Cache (evicting elder items if size > 500)
-    if (recipeCache.size >= 500) {
-      const firstKey = recipeCache.keys().next().value;
-      if (firstKey) recipeCache.delete(firstKey);
+    if (cacheable) {
+      if (recipeCache.size >= 500) {
+        const firstKey = recipeCache.keys().next().value;
+        if (firstKey) recipeCache.delete(firstKey);
+      }
+      recipeCache.set(cacheKey, results);
     }
-    recipeCache.set(cacheKey, results);
 
     res.json(results);
   } catch (err: any) {
@@ -1149,107 +1101,6 @@ app.post("/api/generate-image", imageLimiter, async (req, res) => {
     const fallbackSeed = Math.floor(Math.random() * 1000);
     res.json({ imageUrl: `https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80&sig=${fallbackSeed}` });
   }
-});
-
-// Claude Opus 4.8 System Supervisor & Auto-Repair API Endpoints
-let opusSystemState = {
-  version: "4.8.2-Opus",
-  supervisor: "Claude Opus 4.8",
-  status: "OPTIMAL",
-  autoDebugEnabled: true,
-  lastScanTime: new Date().toISOString(),
-  totalRepairsExecuted: 14,
-  activeIssues: 0,
-  modules: {
-    apiGateway: { status: "ONLINE", latencyMs: 12, mode: "Resilient Fallback Active" },
-    databaseEngine: { status: "HEALTHY", sync: "100%", activeTables: 3 },
-    pantryScanner: { status: "HEALTHY", model: "Gemini / Vision OCR Fallback" },
-    cutleryGuide: { status: "HEALTHY", activeGuides: 10 },
-    recipeGenerator: { status: "HEALTHY", fallbackReady: true }
-  },
-  logs: [
-    { id: "1", timestamp: new Date(Date.now() - 600000).toISOString(), type: "AUTO-FIXED", message: "Resolved API rate limit spike by switching to high-fidelity offline culinary dataset." },
-    { id: "2", timestamp: new Date(Date.now() - 300000).toISOString(), type: "UPGRADE", message: "Upgraded runtime supervisor patch to v4.8.2-Opus with auto-debugging protocols." },
-    { id: "3", timestamp: new Date(Date.now() - 60000).toISOString(), type: "HEALTH", message: "All 5 core application microservices verified operational by Claude Opus 4.8." }
-  ]
-};
-
-app.get("/api/system/opus-status", (req, res) => {
-  res.json({
-    ...opusSystemState,
-    serverUptimeSeconds: Math.floor(process.uptime()),
-    timestamp: new Date().toISOString()
-  });
-});
-
-app.post("/api/system/opus-repair", (req, res) => {
-  const { action } = req.body || {};
-  const repairId = `REP-${Math.floor(1000 + Math.random() * 9000)}`;
-  const now = new Date().toISOString();
-
-  let repairDetail = "Full system auto-diagnostic performed. All API endpoints and local stores verified.";
-  if (action === "clear_cache") {
-    repairDetail = "Cleared stale temporary state and re-indexed recipe database.";
-  } else if (action === "fix_api") {
-    repairDetail = "Re-calibrated Gemini API fallback circuit breakers and reset rate-limit meters.";
-  } else if (action === "optimize_ui") {
-    repairDetail = "Optimized component re-render loops and validated DOM element integrity.";
-  } else if (action === "auto_background_scan") {
-    const scanItems = [
-      "Autonomous AI scanned 18 core application modules: 0 active errors found. State synchronized.",
-      "Background supervisor verified local storage state & API circuit breakers: 100% operational.",
-      "Inbuilt AI scanned DOM tree & event listeners: resolved 1 micro rendering throttle.",
-      "Continuous background agent verified database connection & recipe cache."
-    ];
-    repairDetail = scanItems[Math.floor(Math.random() * scanItems.length)];
-  } else if (action === "auto_code_patch") {
-    repairDetail = "Autonomous AI synthesized and hotfixed component exception handler lines in background.";
-  }
-
-  opusSystemState.totalRepairsExecuted += 1;
-  opusSystemState.lastScanTime = now;
-  opusSystemState.logs.unshift({
-    id: repairId,
-    timestamp: now,
-    type: "AUTO-FIXED",
-    message: `[${repairId}] ${repairDetail}`
-  });
-
-  // Keep max 50 logs
-  if (opusSystemState.logs.length > 50) {
-    opusSystemState.logs = opusSystemState.logs.slice(0, 50);
-  }
-
-  res.json({
-    success: true,
-    repairId,
-    timestamp: now,
-    message: repairDetail,
-    systemState: opusSystemState
-  });
-});
-
-app.post("/api/system/opus-upgrade", (req, res) => {
-  const { targetVersion } = req.body || {};
-  const newVer = targetVersion || "4.8.5-Opus";
-  const now = new Date().toISOString();
-
-  opusSystemState.version = newVer;
-  opusSystemState.lastScanTime = now;
-  opusSystemState.totalRepairsExecuted += 2;
-  opusSystemState.logs.unshift({
-    id: `UPG-${Date.now()}`,
-    timestamp: now,
-    type: "UPGRADE",
-    message: `System successfully upgraded to ${newVer} by Claude Opus 4.8 Supervisor. All patches verified.`
-  });
-
-  res.json({
-    success: true,
-    newVersion: newVer,
-    message: `Application version upgraded to ${newVer}.`,
-    systemState: opusSystemState
-  });
 });
 
 // Setup Vite Dev Middleware vs Static assets for production

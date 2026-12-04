@@ -28,6 +28,11 @@ class AlarmSoundEngine {
     return this.currentRingtone;
   }
 
+  /** Call from a user gesture so iOS/Safari lets the alarm sound later. */
+  public unlock() {
+    this.getAudioContext();
+  }
+
   public play(durationMs: number = 5000) {
     this.stop(); // Safe guard
     const ctx = this.getAudioContext();

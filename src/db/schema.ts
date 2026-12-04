@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { integer, pgTable, serial, text, timestamp, boolean, jsonb } from 'drizzle-orm/pg-core';
+import { integer, pgTable, serial, text, timestamp, boolean, jsonb, uniqueIndex } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -25,7 +25,10 @@ export const savedRecipes = pgTable('saved_recipes', {
   cuisine: text('cuisine'),
   youtubeQuery: text('youtube_query'),
   createdAt: timestamp('created_at').defaultNow(),
-});
+}, (t) => ({
+  // Makes saveRecipe's onConflictDoNothing() actually dedupe.
+  userRecipeUnique: uniqueIndex('saved_recipes_user_recipe_uq').on(t.userId, t.apiRecipeId),
+}));
 
 export const cartItems = pgTable('cart_items', {
   id: serial('id').primaryKey(),

@@ -5,7 +5,7 @@ import RecipeDetailModal from "./components/RecipeDetailModal";
 import { alarmSoundEngine } from "./utils/audio";
 import { auth, googleAuthProvider, db, isFirebaseAvailable, handleFirestoreError, OperationType } from "./lib/firebase";
 import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider } from "firebase/auth";
-import { doc, setDoc, getDocs, collection } from "firebase/firestore";
+import { doc, setDoc, deleteDoc, getDocs, collection } from "firebase/firestore";
 import { LogIn, LogOut, RefreshCw, Eye, Trash2, CalendarRange, Sparkles, ClipboardCheck, Wifi, WifiOff, Settings, Bot, Share2, Check, Wand2, Image } from "lucide-react";
 import { CURATED_RECIPES } from "./data/curatedRecipes";
 import { generate1000Languages, LOCALIZATIONS, t as globalT } from "./data/languages";
@@ -14,7 +14,7 @@ import GlobalCutleryGuide from "./components/GlobalCutleryGuide";
 import { COMMON_ALLERGENS, getRecipeAllergens } from "./utils/allergenHelper";
 import SeasonalChefsTip from "./components/SeasonalChefsTip";
 import RecipeDifficultyBadge from "./components/RecipeDifficultyBadge";
-import ClaudeOpusSupervisor from "./components/ClaudeOpusSupervisor";
+import { normalizeRecipe } from "./utils/recipe";
 import AppSplashScreen from "./components/AppSplashScreen";
 import { GeminiChefChat } from "./components/GeminiChefChat";
 import { GroceryOrderModal } from "./components/GroceryOrderModal";
@@ -148,26 +148,7 @@ const DIFFS = ["Easy", "Medium", "Hard"];
 const CUISINES = ["Italian", "Asian", "African", "American", "Mediterranean", "Indian"];
 
 function parseAIRecipes(rawRecipes: any[]): AIRecipe[] {
-  return rawRecipes.map((r) => ({
-    id: crypto.randomUUID(),
-    name: r.name,
-    emoji: r.emoji,
-    imageUrl: r.imageUrl,
-    time: r.time,
-    difficulty: r.difficulty,
-    cuisine: r.cuisine,
-    dietaryTags: r.dietaryTags ?? [],
-    servings: r.servings,
-    desc: r.desc,
-    overview: r.overview,
-    marketPrice: r.marketPrice,
-    youtubeQuery: r.youtubeQuery,
-    used: r.used ?? [],
-    missing: r.missing ?? [],
-    allIngs: r.allIngs ?? [],
-    steps: r.steps ?? [],
-    nutritional: r.nutritional,
-  }));
+  return rawRecipes.map(normalizeRecipe);
 }
 
 export default function App() {
@@ -243,24 +224,6 @@ export default function App() {
   const [chefChatInitialQuery, setChefChatInitialQuery] = useState<string>("");
   const [orderModalOpen, setOrderModalOpen] = useState<boolean>(false);
 
-  // Autonomous Continuous Background AI Problem Scanner & Self-Healing Engine
-  useEffect(() => {
-    const runBackgroundScanAndHeal = async () => {
-      try {
-        await fetch("/api/system/opus-repair", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "auto_background_scan" })
-        });
-      } catch (e) {
-        // Silent background recovery
-      }
-    };
-    runBackgroundScanAndHeal();
-    const interval = setInterval(runBackgroundScanAndHeal, 15000);
-    return () => clearInterval(interval);
-  }, []);
-
   // Deep-link check on initial page load (e.g., ?recipe=Classic%20Margherita%20Pizza)
   useEffect(() => {
     try {
@@ -270,7 +233,7 @@ export default function App() {
         const decodedName = decodeURIComponent(recipeParam).trim().toLowerCase();
         const match = CURATED_RECIPES.find(r => r.name.toLowerCase() === decodedName);
         if (match) {
-          setSelectedRecipe(match);
+          setSelectedRecipe(normalizeRecipe(match));
         }
       }
     } catch (e) {
@@ -355,17 +318,12 @@ export default function App() {
   };
 
   const handleChangeRingtone = (name: string) => {
+    const wasRinging = isAlarmRinging;
     setRingtone(name);
     alarmSoundEngine.setRingtone(name);
     localStorage.setItem("pantry_timer_ringtone", name);
-    // Play quick audible preview of selected tone
-    alarmSoundEngine.play();
-    setTimeout(() => {
-      // Keep playing if the alarm is currently ringing
-      if (!isAlarmRinging) {
-        alarmSoundEngine.stop();
-      }
-    }, 1500);
+    // Preview for 1.5s; if the alarm is ringing, keep it ringing in the new tone.
+    alarmSoundEngine.play(wasRinging ? 0 : 1500);
   };
 
   // Timer countdown hook
@@ -431,7 +389,7 @@ export default function App() {
       if (storedIngs) setIngs(JSON.parse(storedIngs));
 
       const storedSaved = localStorage.getItem("pantry_recipes_saved");
-      if (storedSaved) setSavedRecipes(JSON.parse(storedSaved));
+      if (storedSaved) setSavedRecipes(JSON.parse(storedSaved).map(normalizeRecipe));
 
       const storedCart = localStorage.getItem("pantry_shopping_cart");
       if (storedCart) setCart(JSON.parse(storedCart));
@@ -479,23 +437,50 @@ export default function App() {
           setSqlUserId(data.user.id);
         }
         
-        // Sync online authoritative data into local state
-        if (data.pantry) {
-          setIngs(data.pantry);
-          localStorage.setItem("pantry_ingredients", JSON.stringify(data.pantry));
-        }
-        if (data.savedRecipes) {
-          setSavedRecipes(data.savedRecipes);
-          localStorage.setItem("pantry_recipes_saved", JSON.stringify(data.savedRecipes));
-        }
-        if (data.cart) {
-          setCart(data.cart);
-          localStorage.setItem("pantry_shopping_cart", JSON.stringify(data.cart));
-        }
-        if (data.history) {
-          setHistory(data.history);
-          localStorage.setItem("pantry_cooking_history", JSON.stringify(data.history));
-        }
+        // Merge server and local data instead of overwriting: a fresh account
+        // (empty arrays) must never wipe what is already on this device.
+        const readLocal = (k: string): any[] => {
+          try { const v = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+        };
+        const unionStr = (a: string[], b: string[]) =>
+          Array.from(new Map([...a, ...b].map(x => [x.toLowerCase().trim(), x])).values());
+        const unionBy = <T,>(a: T[], b: T[], key: (x: T) => string) =>
+          Array.from(new Map([...a, ...b].map(x => [key(x), x])).values());
+        const post = (path: string, body: any) =>
+          fetch(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${idToken}` },
+            body: JSON.stringify(body)
+          }).catch(err => console.error(`Sync ${path} error:`, err));
+
+        const srvPantry: string[] = data.pantry ?? [];
+        const pantry = unionStr(readLocal("pantry_ingredients"), srvPantry);
+        setIngs(pantry);
+        localStorage.setItem("pantry_ingredients", JSON.stringify(pantry));
+        if (pantry.length !== srvPantry.length) post("/api/sync-pantry", { pantry });
+
+        const srvCart: string[] = data.cart ?? [];
+        const cartMerged = unionStr(readLocal("pantry_shopping_cart"), srvCart);
+        setCart(cartMerged);
+        localStorage.setItem("pantry_shopping_cart", JSON.stringify(cartMerged));
+        if (cartMerged.length !== srvCart.length) post("/api/sync-cart", { cart: cartMerged });
+
+        const srvSaved: AIRecipe[] = (data.savedRecipes ?? []).map(normalizeRecipe);
+        const srvSavedIds = new Set(srvSaved.map(r => r.id));
+        const localSaved: AIRecipe[] = readLocal("pantry_recipes_saved").map(normalizeRecipe);
+        const savedMerged = unionBy(localSaved, srvSaved, r => r.id);
+        setSavedRecipes(savedMerged);
+        localStorage.setItem("pantry_recipes_saved", JSON.stringify(savedMerged));
+        localSaved.filter(r => !srvSavedIds.has(r.id)).forEach(r => post("/api/save-recipe", { recipe: r }));
+
+        const srvHistory: CookingHistoryItem[] = data.history ?? [];
+        const srvHistoryIds = new Set(srvHistory.map(h => h.id));
+        const localHistory: CookingHistoryItem[] = readLocal("pantry_cooking_history");
+        const historyMerged = unionBy(localHistory, srvHistory, h => h.id)
+          .sort((a, b) => b.cookedAt.localeCompare(a.cookedAt));
+        setHistory(historyMerged);
+        localStorage.setItem("pantry_cooking_history", JSON.stringify(historyMerged));
+        localHistory.filter(h => !srvHistoryIds.has(h.id)).forEach(h => post("/api/add-cooking-history", { historyItem: h }));
       } else {
         console.warn("SQL Synced connection inactive:", await response.text());
       }
@@ -571,15 +556,17 @@ export default function App() {
         snapshot.forEach(docSnap => {
           const data = docSnap.data();
           if (data.name) {
-            fetched.push(data as AIRecipe);
+            fetched.push(normalizeRecipe(data));
           }
         });
         if (fetched.length > 0) {
           setSavedRecipes(prev => {
-            const map = new Map();
-            prev.forEach(r => map.set(r.name, r));
-            fetched.forEach(r => map.set(r.name, r));
-            return Array.from(map.values());
+            const map = new Map<string, AIRecipe>();
+            fetched.forEach(r => map.set(r.id, r));
+            prev.forEach(r => map.set(r.id, r)); // local copy wins (it has the full detail)
+            const merged = Array.from(map.values());
+            localStorage.setItem("pantry_recipes_saved", JSON.stringify(merged));
+            return merged;
           });
         }
       }
@@ -587,6 +574,9 @@ export default function App() {
       console.warn("Optional Firestore sync notice:", err);
     }
   };
+
+  const googleTokenRef = useRef<string | null>(googleAccessToken);
+  useEffect(() => { googleTokenRef.current = googleAccessToken; }, [googleAccessToken]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -596,8 +586,9 @@ export default function App() {
         await syncWithCloudSQL(currentUser, idToken);
         await syncWithFirestore(currentUser);
         
-        if (googleAccessToken && typeof googleAccessToken === "string" && googleAccessToken.trim().length > 10 && googleAccessToken !== "null" && googleAccessToken !== "undefined") {
-          loadGoogleTaskLists(googleAccessToken);
+        const gTok = googleTokenRef.current;
+        if (gTok && typeof gTok === "string" && gTok.trim().length > 10 && gTok !== "null" && gTok !== "undefined") {
+          loadGoogleTaskLists(gTok);
         }
       } else {
         setUser(null);
@@ -605,7 +596,7 @@ export default function App() {
       }
     });
     return () => unsubscribe();
-  }, [googleAccessToken]);
+  }, []);
 
   const handleConnectGoogleTasks = async (): Promise<boolean> => {
     try {
@@ -735,7 +726,7 @@ export default function App() {
       const idToken = await auth.currentUser?.getIdToken();
 
       for (const item of cart) {
-        await fetch("/api/tasks/add", {
+        const res = await fetch("/api/tasks/add", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -748,6 +739,7 @@ export default function App() {
             notes: `Exported via Pantry Intelligence Chef application.`
           })
         });
+        if (!res.ok) throw new Error(`Could not add "${item}" (HTTP ${res.status}). Re-authenticate Google Tasks and try again.`);
       }
       setTasksMessage(`✓ Exported all ${cart.length} items to Tasks list "${listName}"!`);
       setTimeout(() => setTasksMessage(null), 5000);
@@ -771,7 +763,7 @@ export default function App() {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${token}`
           },
-          body: JSON.stringify({ userId: sqlUserId, pantry: newList })
+          body: JSON.stringify({ pantry: newList })
         }).catch(err => console.error("Sync pantry error:", err));
       });
     }
@@ -1054,6 +1046,9 @@ export default function App() {
     const exists = savedRecipes.some((s) => s.id === recipe.id);
     if (exists) {
       updated = savedRecipes.filter((s) => s.id !== recipe.id);
+      if (user && isFirebaseAvailable && db) {
+        deleteDoc(doc(db, "users", user.uid, "savedRecipes", recipe.id)).catch(err => console.warn("Firestore unsave notice:", err));
+      }
       if (user && sqlUserId) {
         auth.currentUser?.getIdToken().then(token => {
           fetch("/api/delete-recipe", {
@@ -1062,7 +1057,7 @@ export default function App() {
               "Content-Type": "application/json",
               "Authorization": `Bearer ${token}`
             },
-            body: JSON.stringify({ userId: sqlUserId, apiRecipeId: recipe.id.toString() })
+            body: JSON.stringify({ apiRecipeId: recipe.id.toString() })
           }).catch(err => console.error("Sync delete-recipe error:", err));
         });
       }
@@ -1076,19 +1071,19 @@ export default function App() {
               "Content-Type": "application/json",
               "Authorization": `Bearer ${token}`
             },
-            body: JSON.stringify({ userId: sqlUserId, recipe })
+            body: JSON.stringify({ recipe })
           }).catch(err => console.error("Sync save-recipe error:", err));
         });
       }
       if (user && isFirebaseAvailable && db) {
         try {
-          const recipeId = (recipe.id || recipe.name.toLowerCase().replace(/[^a-z0-9]/g, "_")).toString();
+          const recipeId = recipe.id;
+          // Full recipe so it renders after sync; drop inline data-URL images (Firestore 1MB doc limit).
+          const full = JSON.parse(JSON.stringify(recipe));
+          if (typeof full.imageUrl === "string" && full.imageUrl.startsWith("data:")) delete full.imageUrl;
           setDoc(doc(db, "users", user.uid, "savedRecipes", recipeId), {
+            ...full,
             recipeId,
-            name: recipe.name,
-            cuisine: recipe.cuisine || "",
-            time: recipe.time || 20,
-            desc: recipe.desc || "",
             savedAt: new Date().toISOString(),
             userId: user.uid
           }, { merge: true }).catch(err => {
@@ -1128,7 +1123,7 @@ export default function App() {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${token}`
           },
-          body: JSON.stringify({ userId: sqlUserId, historyItem: newItem })
+          body: JSON.stringify({ historyItem: newItem })
         }).catch(err => console.error("Sync history error:", err));
       });
     }
@@ -1149,7 +1144,7 @@ export default function App() {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${token}`
           },
-          body: JSON.stringify({ userId: sqlUserId })
+          body: JSON.stringify({})
         }).catch(err => console.error("Sync clear history error:", err));
       });
     }
@@ -1181,7 +1176,7 @@ export default function App() {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${token}`
           },
-          body: JSON.stringify({ userId: sqlUserId, cart: updated })
+          body: JSON.stringify({ cart: updated })
         }).catch(err => console.error("Sync cart error:", err));
       });
     }
@@ -1213,7 +1208,7 @@ export default function App() {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${token}`
           },
-          body: JSON.stringify({ userId: sqlUserId, cart: remaining })
+          body: JSON.stringify({ cart: remaining })
         }).catch(err => console.error("Sync cart error:", err));
       });
     }
@@ -3105,7 +3100,7 @@ export default function App() {
                   ].map((t) => (
                     <button
                       key={t.id}
-                      onClick={() => handleChangeRingtone(t.id)}
+                      onClick={() => { alarmSoundEngine.unlock(); handleChangeRingtone(t.id); }}
                       style={{
                         background: ringtone === t.id ? C.primary : "white",
                         color: ringtone === t.id ? "white" : C.text,
@@ -3140,6 +3135,7 @@ export default function App() {
                     <button 
                       key={m}
                       onClick={() => {
+                        alarmSoundEngine.unlock();
                         handleStopAlarm();
                         setTimerSeconds(m * 60);
                         setTimerTotal(m * 60);
