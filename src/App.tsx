@@ -992,23 +992,32 @@ export default function App() {
     setErrorText(null);
     setRecipes([]);
 
+    // Runs the on-device catalog matcher. Needs no server, so it also works
+    // when the static site is hosted without the Express backend (e.g. Vercel).
+    const runLocal = (note?: string) => {
+      try {
+        setRecipes(parseAIRecipes(findRecipesOfflineLocal(ings, filters)));
+        if (note) setErrorText(note);
+      } catch (err: any) {
+        console.error(err);
+        setErrorText("Failed to match recipes locally. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
     if (activeOffline) {
-      // Simulate a small loading state for realistic offline feedback
-      setTimeout(() => {
-        try {
-          const raw = findRecipesOfflineLocal(ings, filters);
-          const list = parseAIRecipes(raw);
-          setRecipes(list);
-          if (recipeEngine === "creative") {
-            setErrorText("Note: Creative AI requires internet connectivity. Switched to offline recipe catalog.");
-          }
-        } catch (err: any) {
-          console.error(err);
-          setErrorText("Failed to match recipes locally. Please try again.");
-        } finally {
-          setLoading(false);
-        }
-      }, 400);
+      setTimeout(() => runLocal(
+        recipeEngine === "creative"
+          ? "Note: Creative AI requires internet connectivity. Switched to offline recipe catalog."
+          : undefined
+      ), 150);
+      return;
+    }
+
+    // Instant Match is defined as "no API calls": always answer it locally.
+    if (recipeEngine === "instant" && !consultWeb) {
+      runLocal();
       return;
     }
 
@@ -1016,22 +1025,25 @@ export default function App() {
       const response = await fetch("/api/recipes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ings,
-          filters,
-          engine: recipeEngine,
-          consultWeb
-        })
+        body: JSON.stringify({ ings, filters, engine: recipeEngine, consultWeb })
       });
 
-      if (!response.ok) {
-        const errDetail = await response.json();
-        throw new Error(errDetail.error || "Pantry AI was unable to construct manuals.");
+      // A host without the backend answers with a plain-text/HTML 404, not JSON.
+      const isJson = (response.headers.get("content-type") || "").includes("application/json");
+      if (!response.ok || !isJson) {
+        let detail = "";
+        if (isJson) {
+          try { detail = (await response.json()).error || ""; } catch { /* ignore */ }
+        }
+        if (!isJson || response.status === 404) {
+          runLocal("The AI recipe service isn't reachable right now, so these come from the built-in cookbook.");
+          return;
+        }
+        throw new Error(detail || "Pantry AI was unable to construct manuals.");
       }
 
       const raw: any[] = await response.json();
-      const list = parseAIRecipes(raw);
-      setRecipes(list);
+      setRecipes(parseAIRecipes(raw));
     } catch (err: any) {
       console.error(err);
       setErrorText(err.message || "Encountered an issue retrieving items. Try with generic ingredients.");
