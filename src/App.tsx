@@ -140,7 +140,13 @@ const POPULAR = [
   ["🥦", "Broccoli"], 
   ["🍋", "Lemon"], 
   ["🥕", "Carrot"], 
-  ["🍚", "Rice"]
+  ["🍚", "Rice"],
+  ["🫘", "Beans"],
+  ["🍌", "Matoke"],
+  ["🫓", "Chapati"],
+  ["🥜", "Groundnut"],
+  ["🥬", "Cabbage"],
+  ["🐟", "Tilapia"]
 ];
 
 const DIETARY = ["Vegetarian", "Vegan", "Halal", "Gluten-Free", "Dairy-Free"];
@@ -1461,7 +1467,7 @@ export default function App() {
                     <span style={{ fontSize: 18 }}>📶</span>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 700, fontSize: 12 }}>Offline Mode Active</div>
-                      <div style={{ opacity: 0.9, lineHeight: 1.3 }}>You are disconnected from the live server. AI Chef has automatically enabled offline recipe matching using your local cookbook database of 30 staple recipes. Feel free to cook offline!</div>
+                      <div style={{ opacity: 0.9, lineHeight: 1.3 }}>You are disconnected from the live server. AI Chef has automatically enabled offline recipe matching using your local cookbook database of {CURATED_RECIPES.length} staple recipes. Feel free to cook offline!</div>
                     </div>
                   </div>
                 )}
@@ -1747,9 +1753,9 @@ export default function App() {
                   </div>
                   <div style={{ fontSize: 10, color: C.muted, lineHeight: 1.3, fontStyle: "italic" }}>
                     {activeOffline
-                      ? "📶 Standard offline matching is currently enabled because you are disconnected from the network. Matches your items with the premium 30-recipe digital catalog."
+                      ? `📶 Standard offline matching is currently enabled because you are disconnected from the network. Matches your items with the built-in ${CURATED_RECIPES.length}-recipe cookbook.`
                       : (recipeEngine === "instant" 
-                          ? "⚡ Instant match maps your pantry items instantly with 30 premium staple recipes. No API calls or delays!"
+                          ? `⚡ Instant match maps your pantry items instantly with ${CURATED_RECIPES.length} staple recipes. No API calls or delays!`
                           : "✨ Creative AI uses Gemini 3.5-Flash in real-time to design deep custom Michelin-starred recipes based entirely on your exact list."
                         )
                     }
@@ -2452,7 +2458,7 @@ export default function App() {
                       <div style={{ flex: 1 }}>
                         <h4 style={{ margin: 0, fontSize: 13, fontWeight: 750, color: "#166534" }}>Order Pending Ingredients</h4>
                         <p style={{ margin: 0, fontSize: 11, color: "#15803D" }}>
-                          Connect your ingredients list directly to major online grocery markets to order items in bulk!
+                          Order online from Instacart, Amazon Fresh or Walmart where available, or find local markets and prices near you.
                         </p>
                       </div>
                     </div>
@@ -2528,6 +2534,54 @@ export default function App() {
                         }}
                       >
                         💙 Shop Pending on Walmart
+                      </a>
+
+                      <a
+                        id="shop-local-market-btn"
+                        href="https://www.google.com/maps/search/?api=1&query=market+supermarket"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          textDecoration: "none",
+                          background: "#166534",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: 8,
+                          padding: "8px 12px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+                        }}
+                      >
+                        📍 Find a Market Near Me
+                      </a>
+
+                      <a
+                        id="shop-local-search-btn"
+                        href={`https://www.google.com/search?q=${encodeURIComponent("buy " + cart.filter(item => !(Array.isArray(checked) ? checked : []).includes(item)).join(", ") + " near me")}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          textDecoration: "none",
+                          background: "#475569",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: 8,
+                          padding: "8px 12px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+                        }}
+                      >
+                        🔎 Search Pending Items Near Me
                       </a>
                     </div>
                   </div>
@@ -2666,6 +2720,28 @@ export default function App() {
                               className="hover:scale-105 active:scale-95"
                             >
                               📦 Fresh
+                            </a>
+                            <a
+                              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item + " market")}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                textDecoration: "none",
+                                fontSize: 10,
+                                background: "#ECFDF5",
+                                color: "#047857",
+                                border: "1px solid #A7F3D0",
+                                borderRadius: 4,
+                                padding: "2px 6px",
+                                fontWeight: 700,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                transition: "transform 0.1s"
+                              }}
+                              title={`Find "${item}" at a market near you`}
+                              className="hover:scale-105 active:scale-95"
+                            >
+                              📍 Near me
                             </a>
                           </div>
                         </div>
@@ -3617,7 +3693,7 @@ export default function App() {
 
                   <div style={{ fontWeight: 800, color: C.text, marginBottom: 4, fontSize: 11 }}>4. Terms of Service</div>
                   <p style={{ margin: "0 0 10px 0" }}>
-                    By cooking with AI Chef, you agree to cook safely and follow standard recipe rules. Our digital cookbook catalog of 30 staple recipes is provided under Oii Studios copyright and is for virtual utility purpose only.
+                    By cooking with AI Chef, you agree to cook safely and follow standard recipe rules. Our digital cookbook catalog of {CURATED_RECIPES.length} staple recipes is provided under Oii Studios copyright and is for virtual utility purpose only.
                   </p>
                   
                   <div style={{ fontWeight: 800, color: C.text, marginBottom: 4, fontSize: 11 }}>5. Cookie Policy</div>
