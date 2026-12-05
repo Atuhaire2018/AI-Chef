@@ -31,6 +31,23 @@ const PORT = Number(process.env.PORT) || 3000;
 // so the client address cannot be spoofed by a header.
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
+
+// CORS for a front-end hosted elsewhere (e.g. Vercel). Set ALLOWED_ORIGINS to a
+// comma-separated list of exact origins. Unset = same-origin only.
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
+  .split(",").map(o => o.trim().replace(/\/+$/, "")).filter(Boolean);
+app.use("/api", (req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Google-Token");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Max-Age", "600");
+  }
+  if (req.method === "OPTIONS") { res.sendStatus(204); return; }
+  next();
+});
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");

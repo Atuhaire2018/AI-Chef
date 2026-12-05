@@ -18,6 +18,7 @@ import { normalizeRecipe } from "./utils/recipe";
 import AppSplashScreen from "./components/AppSplashScreen";
 import { GeminiChefChat } from "./components/GeminiChefChat";
 import { GroceryOrderModal } from "./components/GroceryOrderModal";
+import { apiUrl } from "./lib/api";
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -419,7 +420,7 @@ export default function App() {
   const syncWithCloudSQL = async (currentUser: any, idToken: string) => {
     setSyncing(true);
     try {
-      const response = await fetch("/api/auth/sync", {
+      const response = await fetch(apiUrl("/api/auth/sync"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -496,7 +497,7 @@ export default function App() {
     try {
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) return;
-      const res = await fetch("/api/tasks/lists", {
+      const res = await fetch(apiUrl("/api/tasks/lists"), {
         headers: {
           "Authorization": `Bearer ${idToken}`,
           "X-Google-Token": accessToken
@@ -687,7 +688,7 @@ export default function App() {
 
     const listId = selectedTaskListId || "@default";
 
-    const res = await fetch("/api/tasks/add", {
+    const res = await fetch(apiUrl("/api/tasks/add"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -726,7 +727,7 @@ export default function App() {
       const idToken = await auth.currentUser?.getIdToken();
 
       for (const item of cart) {
-        const res = await fetch("/api/tasks/add", {
+        const res = await fetch(apiUrl("/api/tasks/add"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -757,7 +758,7 @@ export default function App() {
     localStorage.setItem("pantry_ingredients", JSON.stringify(newList));
     if (user && sqlUserId) {
       auth.currentUser?.getIdToken().then(token => {
-        fetch("/api/sync-pantry", {
+        fetch(apiUrl("/api/sync-pantry"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -816,7 +817,7 @@ export default function App() {
       const base64Content = await toBase64(file);
       setScanMsg("Analyzing food elements...");
 
-      const response = await fetch("/api/scan", {
+      const response = await fetch(apiUrl("/api/scan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -992,46 +993,58 @@ export default function App() {
     setErrorText(null);
     setRecipes([]);
 
+    // Runs the on-device catalog matcher. Needs no server, so it also works
+    // when the static site is hosted without the Express backend (e.g. Vercel).
+    const runLocal = (note?: string) => {
+      try {
+        setRecipes(parseAIRecipes(findRecipesOfflineLocal(ings, filters)));
+        if (note) setErrorText(note);
+      } catch (err: any) {
+        console.error(err);
+        setErrorText("Failed to match recipes locally. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
     if (activeOffline) {
-      // Simulate a small loading state for realistic offline feedback
-      setTimeout(() => {
-        try {
-          const raw = findRecipesOfflineLocal(ings, filters);
-          const list = parseAIRecipes(raw);
-          setRecipes(list);
-          if (recipeEngine === "creative") {
-            setErrorText("Note: Creative AI requires internet connectivity. Switched to offline recipe catalog.");
-          }
-        } catch (err: any) {
-          console.error(err);
-          setErrorText("Failed to match recipes locally. Please try again.");
-        } finally {
-          setLoading(false);
-        }
-      }, 400);
+      setTimeout(() => runLocal(
+        recipeEngine === "creative"
+          ? "Note: Creative AI requires internet connectivity. Switched to offline recipe catalog."
+          : undefined
+      ), 150);
+      return;
+    }
+
+    // Instant Match is defined as "no API calls": always answer it locally.
+    if (recipeEngine === "instant" && !consultWeb) {
+      runLocal();
       return;
     }
 
     try {
-      const response = await fetch("/api/recipes", {
+      const response = await fetch(apiUrl("/api/recipes"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ings,
-          filters,
-          engine: recipeEngine,
-          consultWeb
-        })
+        body: JSON.stringify({ ings, filters, engine: recipeEngine, consultWeb })
       });
 
-      if (!response.ok) {
-        const errDetail = await response.json();
-        throw new Error(errDetail.error || "Pantry AI was unable to construct manuals.");
+      // A host without the backend answers with a plain-text/HTML 404, not JSON.
+      const isJson = (response.headers.get("content-type") || "").includes("application/json");
+      if (!response.ok || !isJson) {
+        let detail = "";
+        if (isJson) {
+          try { detail = (await response.json()).error || ""; } catch { /* ignore */ }
+        }
+        if (!isJson || response.status === 404) {
+          runLocal("The AI recipe service isn't reachable right now, so these come from the built-in cookbook.");
+          return;
+        }
+        throw new Error(detail || "Pantry AI was unable to construct manuals.");
       }
 
       const raw: any[] = await response.json();
-      const list = parseAIRecipes(raw);
-      setRecipes(list);
+      setRecipes(parseAIRecipes(raw));
     } catch (err: any) {
       console.error(err);
       setErrorText(err.message || "Encountered an issue retrieving items. Try with generic ingredients.");
@@ -1051,7 +1064,7 @@ export default function App() {
       }
       if (user && sqlUserId) {
         auth.currentUser?.getIdToken().then(token => {
-          fetch("/api/delete-recipe", {
+          fetch(apiUrl("/api/delete-recipe"), {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1065,7 +1078,7 @@ export default function App() {
       updated = [...savedRecipes, recipe];
       if (user && sqlUserId) {
         auth.currentUser?.getIdToken().then(token => {
-          fetch("/api/save-recipe", {
+          fetch(apiUrl("/api/save-recipe"), {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1117,7 +1130,7 @@ export default function App() {
 
     if (user && sqlUserId) {
       auth.currentUser?.getIdToken().then(token => {
-        fetch("/api/add-cooking-history", {
+        fetch(apiUrl("/api/add-cooking-history"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1138,7 +1151,7 @@ export default function App() {
 
     if (user && sqlUserId) {
       auth.currentUser?.getIdToken().then(token => {
-        fetch("/api/clear-cooking-history", {
+        fetch(apiUrl("/api/clear-cooking-history"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1170,7 +1183,7 @@ export default function App() {
 
     if (user && sqlUserId) {
       auth.currentUser?.getIdToken().then(token => {
-        fetch("/api/sync-cart", {
+        fetch(apiUrl("/api/sync-cart"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1202,7 +1215,7 @@ export default function App() {
 
     if (user && sqlUserId) {
       auth.currentUser?.getIdToken().then(token => {
-        fetch("/api/sync-cart", {
+        fetch(apiUrl("/api/sync-cart"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -3764,7 +3777,7 @@ function RecipeCard({
     if (isGeneratingImg) return;
     setIsGeneratingImg(true);
     try {
-      const res = await fetch("/api/generate-image", {
+      const res = await fetch(apiUrl("/api/generate-image"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
