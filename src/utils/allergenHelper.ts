@@ -61,6 +61,8 @@ const ALLERGEN_KEYWORDS: Record<AllergenType, string[]> = {
   ],
   Nuts: [
     "peanut",
+    "groundnut",
+    "groundnuts",
     "almond",
     "walnut",
     "cashew",
