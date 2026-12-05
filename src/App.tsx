@@ -1755,7 +1755,7 @@ export default function App() {
                     {activeOffline
                       ? `📶 Standard offline matching is currently enabled because you are disconnected from the network. Matches your items with the built-in ${CURATED_RECIPES.length}-recipe cookbook.`
                       : (recipeEngine === "instant" 
-                          ? `⚡ Instant match maps your pantry items instantly with ${CURATED_RECIPES.length} staple recipes, including East African favourites. No API calls or delays!`
+                          ? `⚡ Instant match maps your pantry items instantly with ${CURATED_RECIPES.length} staple recipes. No API calls or delays!`
                           : "✨ Creative AI uses Gemini 3.5-Flash in real-time to design deep custom Michelin-starred recipes based entirely on your exact list."
                         )
                     }
@@ -2458,15 +2458,15 @@ export default function App() {
                       <div style={{ flex: 1 }}>
                         <h4 style={{ margin: 0, fontSize: 13, fontWeight: 750, color: "#166534" }}>Order Pending Ingredients</h4>
                         <p style={{ margin: 0, fontSize: 11, color: "#15803D" }}>
-                          Find markets and shops near you, and compare prices for the items you still need.
+                          Order online from Instacart, Amazon Fresh or Walmart where available, or find local markets and prices near you.
                         </p>
                       </div>
                     </div>
 
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       <a
-                        id="shop-market-btn"
-                        href="https://www.google.com/maps/search/?api=1&query=market+supermarket"
+                        id="shop-instacart-btn"
+                        href={`https://www.instacart.com/store/s?k=${encodeURIComponent(cart.filter(item => !(Array.isArray(checked) ? checked : []).includes(item)).join(", "))}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         style={{
@@ -2485,12 +2485,12 @@ export default function App() {
                           boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
                         }}
                       >
-                        📍 Find a Market Near Me
+                        🥕 Shop Pending on Instacart
                       </a>
 
                       <a
-                        id="shop-search-btn"
-                        href={`https://www.google.com/search?q=${encodeURIComponent("buy " + cart.filter(item => !(Array.isArray(checked) ? checked : []).includes(item)).join(", ") + " near me")}`}
+                        id="shop-amazon-btn"
+                        href={`https://www.amazon.com/s?k=${encodeURIComponent(cart.filter(item => !(Array.isArray(checked) ? checked : []).includes(item)).join(" "))}&i=amazonfresh`}
                         target="_blank"
                         rel="noopener noreferrer"
                         style={{
@@ -2509,9 +2509,80 @@ export default function App() {
                           boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
                         }}
                       >
-                        🔎 Search Prices for Pending Items
+                        📦 Shop Pending on Amazon Fresh
                       </a>
 
+                      <a
+                        id="shop-walmart-btn"
+                        href={`https://www.walmart.com/search?q=${encodeURIComponent(cart.filter(item => !(Array.isArray(checked) ? checked : []).includes(item)).join(" "))}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          textDecoration: "none",
+                          background: "#0071CE",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: 8,
+                          padding: "8px 12px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+                        }}
+                      >
+                        💙 Shop Pending on Walmart
+                      </a>
+
+                      <a
+                        id="shop-local-market-btn"
+                        href="https://www.google.com/maps/search/?api=1&query=market+supermarket"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          textDecoration: "none",
+                          background: "#166534",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: 8,
+                          padding: "8px 12px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+                        }}
+                      >
+                        📍 Find a Market Near Me
+                      </a>
+
+                      <a
+                        id="shop-local-search-btn"
+                        href={`https://www.google.com/search?q=${encodeURIComponent("buy " + cart.filter(item => !(Array.isArray(checked) ? checked : []).includes(item)).join(", ") + " near me")}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          textDecoration: "none",
+                          background: "#475569",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: 8,
+                          padding: "8px 12px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+                        }}
+                      >
+                        🔎 Search Pending Items Near Me
+                      </a>
                     </div>
                   </div>
                 )}
@@ -2607,7 +2678,7 @@ export default function App() {
                             onClick={(e) => e.stopPropagation()} // Prevent completing item checkbox on badge click
                           >
                             <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item + " market")}`}
+                              href={`https://www.instacart.com/store/s?k=${encodeURIComponent(item)}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               style={{
@@ -2623,13 +2694,13 @@ export default function App() {
                                 alignItems: "center",
                                 transition: "transform 0.1s"
                               }}
-                              title={`Find "${item}" at a market near you`}
+                              title={`Buy "${item}" on Instacart`}
                               className="hover:scale-105 active:scale-95"
                             >
-                              📍 Near me
+                              🥕 Buy
                             </a>
                             <a
-                              href={`https://www.google.com/search?q=${encodeURIComponent("buy " + item + " price near me")}`}
+                              href={`https://www.amazon.com/s?k=${encodeURIComponent(item)}&i=amazonfresh`}
                               target="_blank"
                               rel="noopener noreferrer"
                               style={{
@@ -2645,10 +2716,32 @@ export default function App() {
                                 alignItems: "center",
                                 transition: "transform 0.1s"
                               }}
-                              title={`Search prices for "${item}"`}
+                              title={`Buy "${item}" on Amazon`}
                               className="hover:scale-105 active:scale-95"
                             >
-                              🔎 Prices
+                              📦 Fresh
+                            </a>
+                            <a
+                              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item + " market")}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                textDecoration: "none",
+                                fontSize: 10,
+                                background: "#ECFDF5",
+                                color: "#047857",
+                                border: "1px solid #A7F3D0",
+                                borderRadius: 4,
+                                padding: "2px 6px",
+                                fontWeight: 700,
+                                display: "inline-flex",
+                                alignItems: "center",
+                                transition: "transform 0.1s"
+                              }}
+                              title={`Find "${item}" at a market near you`}
+                              className="hover:scale-105 active:scale-95"
+                            >
+                              📍 Near me
                             </a>
                           </div>
                         </div>
