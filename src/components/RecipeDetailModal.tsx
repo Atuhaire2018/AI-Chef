@@ -27,6 +27,7 @@ import { t } from "../data/languages";
 import CookModePanel from "./CookModePanel";
 import { getRecipeAllergens } from "../utils/allergenHelper";
 import RecipeDifficultyBadge from "./RecipeDifficultyBadge";
+import { apiUrl } from "../lib/api";
 
 const CUISINE_IMAGES: Record<string, string> = {
   italian: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&q=80&w=800",
@@ -162,7 +163,7 @@ export default function RecipeDetailModal({
     if (isGeneratingImage) return;
     setIsGeneratingImage(true);
     try {
-      const res = await fetch("/api/generate-image", {
+      const res = await fetch(apiUrl("/api/generate-image"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

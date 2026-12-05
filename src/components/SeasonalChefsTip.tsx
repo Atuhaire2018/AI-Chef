@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { Sparkles, RefreshCw, Calendar, Lightbulb, ExternalLink, Plus, Check } from "lucide-react";
+import { apiUrl } from "../lib/api";
 
 export interface SeasonalProduceItem {
   name: string;
@@ -38,7 +39,7 @@ export const SeasonalChefsTip: React.FC<SeasonalChefsTipProps> = ({
   const fetchSeasonalTips = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/seasonal-tips?month=${encodeURIComponent(currentMonth)}`);
+      const res = await fetch(apiUrl(`/api/seasonal-tips?month=${encodeURIComponent(currentMonth)}`));
       if (res.ok) {
         const json = await res.json();
         setData(json);

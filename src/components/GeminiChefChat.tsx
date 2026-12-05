@@ -15,6 +15,7 @@ import {
   ChevronDown,
   Loader2
 } from "lucide-react";
+import { apiUrl } from "../lib/api";
 
 export interface ChatMessage {
   id: string;
@@ -117,7 +118,7 @@ export const GeminiChefChat: React.FC<GeminiChefChatProps> = ({
         conversationPayload[0].content = `[Context: User's pantry contains: ${currentPantryItems.slice(0, 15).join(", ")}]\n\n${conversationPayload[0].content}`;
       }
 
-      const res = await fetch("/api/chat", {
+      const res = await fetch(apiUrl("/api/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
